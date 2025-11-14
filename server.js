@@ -22,8 +22,10 @@ const PRINTER_TYPES = {
   EPSON: 'epson',
   STAR_TSP: 'star_tsp',
   SUNMI: 'sunmi',
-  CUSTOM_API: 'custom_api'
+  CUSTOM_API: 'custom_api',
+  HP: 'hp'
 };
+
 
 // ================================
 // ESC/POS COMMANDS
@@ -87,6 +89,9 @@ const generateTestTicket = (printerType) => {
   switch (printerType) {
     case PRINTER_TYPES.EPSON: return generateEpsonXML(content);
     case PRINTER_TYPES.STAR_TSP: return generateStarCommands(content);
+    case PRINTER_TYPES.HP: return content; // Plain text only
+    case PRINTER_TYPES.CUSTOM_API: return content;
+     
     default: return generateRawESCPOS(content);
   }
 };
@@ -258,10 +263,56 @@ class PrinterFactory {
       case PRINTER_TYPES.EPSON: return new EpsonAdapter();
       case PRINTER_TYPES.STAR_TSP: return new StarTSPAdapter();
       case PRINTER_TYPES.SUNMI: return new SunmiAdapter();
+    
+      case PRINTER_TYPES.HP: return new HPAdapter();
+     
+      case PRINTER_TYPES.CUSTOM_API: return new HPAdapter();
+     
       default: throw new Error('Unsupported printer type.');
     }
   }
 }
+
+
+class HPAdapter {
+  async print(settings, data) {
+    return new Promise((resolve) => {
+      const printerIp = settings.printerIp;
+      const port = settings.printerPort || 9100;
+
+      try {
+        const client = new net.Socket();
+        client.setTimeout(8000);
+
+        client.connect(port, printerIp, () => {
+          console.log('🖨️ Connected to HP printer, sending data...');
+          client.write(data, 'utf8');
+          client.end();
+        });
+
+        client.on('close', () => {
+          console.log('✅ HP print complete');
+          resolve({ success: true });
+        });
+
+        client.on('error', (err) => {
+          console.log('❌ HP print error:', err.message);
+          resolve({ success: false, error: err.message });
+        });
+
+        client.on('timeout', () => {
+          console.log('❌ HP printer timeout');
+          client.destroy();
+          resolve({ success: false, error: 'Timeout connecting to HP printer' });
+        });
+
+      } catch (error) {
+        resolve({ success: false, error: error.message });
+      }
+    });
+  }
+}
+
 
 // ================================
 // API ROUTES
