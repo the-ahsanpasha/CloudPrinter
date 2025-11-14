@@ -7,6 +7,7 @@ const express = require('express');
 const bodyParser = require('body-parser');
 const fetch = require('node-fetch');
 const cors = require('cors');
+const net = require('net');
 
 const app = express();
 const PORT = 3804;
@@ -266,8 +267,8 @@ class PrinterFactory {
     
       case PRINTER_TYPES.HP: return new HPAdapter();
      
-      case PRINTER_TYPES.CUSTOM_API: return new HPAdapter();
-     
+      case PRINTER_TYPES.CUSTOM_API: return new CustomApiAdapter(); // now exists
+           
       default: throw new Error('Unsupported printer type.');
     }
   }
@@ -278,38 +279,73 @@ class HPAdapter {
   async print(settings, data) {
     return new Promise((resolve) => {
       const printerIp = settings.printerIp;
-      const port = settings.printerPort || 9100;
+      const port = Number(settings.printerPort) || 9100; // Make sure port is 9100
 
-      try {
-        const client = new net.Socket();
-        client.setTimeout(8000);
+      const client = new net.Socket();
+      let resolved = false;
 
-        client.connect(port, printerIp, () => {
-          console.log('🖨️ Connected to HP printer, sending data...');
-          client.write(data, 'utf8');
-          client.end();
-        });
+      client.setTimeout(8000);
 
-        client.on('close', () => {
+      client.connect(port, printerIp, () => {
+        console.log(`🖨️ Connected to HP printer at ${printerIp}:${port}, sending data...`);
+        client.write(Buffer.from(data, 'utf8'), () => client.end());
+      });
+
+      client.on('close', () => {
+        if (!resolved) {
           console.log('✅ HP print complete');
+          resolved = true;
           resolve({ success: true });
-        });
+        }
+      });
 
-        client.on('error', (err) => {
+      client.on('error', (err) => {
+        if (!resolved) {
           console.log('❌ HP print error:', err.message);
+          resolved = true;
           resolve({ success: false, error: err.message });
-        });
+        }
+        client.destroy();
+      });
 
-        client.on('timeout', () => {
+      client.on('timeout', () => {
+        if (!resolved) {
           console.log('❌ HP printer timeout');
-          client.destroy();
+          resolved = true;
           resolve({ success: false, error: 'Timeout connecting to HP printer' });
-        });
-
-      } catch (error) {
-        resolve({ success: false, error: error.message });
-      }
+        }
+        client.destroy();
+      });
     });
+  }
+}
+
+
+class CustomApiAdapter {
+  async print(settings, data) {
+    const url = settings.customUrl;
+    const method = settings.method || 'POST';
+    const headers = settings.customHeaders || { 'Content-Type': 'application/json' };
+
+    try {
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: JSON.stringify({ data }), // or just `data` if API expects raw text
+      });
+
+      if (!res.ok) {
+        const text = await res.text();
+        console.log('❌ Custom API print failed:', res.status, text);
+        return { success: false, error: `Status ${res.status}: ${text}` };
+      }
+
+      console.log('✅ Custom API print successful');
+      return { success: true, response: await res.text() };
+    } catch (err) {
+      console.log('❌ Custom API print error:', err.message);
+      return { success: false, error: err.message };
+    }
   }
 }
 
